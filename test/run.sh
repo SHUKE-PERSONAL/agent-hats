@@ -471,6 +471,9 @@ for k in claude copilot; do
   out="$(cd "$work" && PATH="$tmp/stub:$nojq" COPILOT_GITHUB_TOKEN=github_pat_x "$HOME/.local/bin/hat" live --kind "$k" 2>&1)"; rc=$?
   check "no jq ($k): exits non-zero" test "$rc" -ne 0
   check "no jq ($k): error names jq" grep -qF "jq not found" <<<"$out"
+  for hint in 'apt install jq' 'brew install jq' 'winget install jqlang.jq' 'npm install -g @shukelabs/jq'; do
+    check "no jq ($k): error suggests $hint" grep -qF "$hint" <<<"$out"
+  done
   check "no jq ($k): $k not launched" test ! -e "$HOME/$k.log"
   check "no jq ($k): home not created" test ! -e "$nojq_home"
 done
