@@ -48,7 +48,7 @@ case "$kind" in
   *) die "unknown kind '$kind'; accepted values: claude, copilot" ;;
 esac
 command -v jq >/dev/null 2>&1 \
-  || die "jq not found on PATH; hat needs it to resolve backends and seed config homes (install jq, e.g. 'apt install jq', 'brew install jq' or 'winget install jqlang.jq')"
+  || die "jq not found on PATH; hat needs it to resolve backends and seed config homes (install jq, e.g. 'apt install jq', 'brew install jq' or 'winget install jqlang.jq'; with only npm: 'npm install -g @shukelabs/jq')"
 
 # A backend nickname is looked up in agent-hats' own table, then mat's;
 # only nickname, kind, default_model, default_effort, auth_var, base_url_var

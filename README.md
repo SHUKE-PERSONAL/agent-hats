@@ -56,7 +56,9 @@ would shadow mat's. Edit the table to match your models.
 
 Requires `bash` (Windows Git Bash works) and, depending on the kind, Claude Code (`claude`) or
 GitHub Copilot CLI (`copilot`) on `PATH`. `hat` also requires `jq`: without it, `hat` exits
-non-zero before launching anything. `fzf` and `pandoc` are optional for [`hatcheck`](#hatcheck).
+non-zero before launching anything. If you cannot install system packages, get it with
+`npm install -g @shukelabs/jq`; it is slower to start than native `jq`. `fzf` and `pandoc` are
+optional for [`hatcheck`](#hatcheck).
 
 ## Usage
 
