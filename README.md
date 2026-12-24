@@ -173,11 +173,22 @@ export CLAUDE_CODE_OAUTH_TOKEN=<token>  # e.g. in ~/.bashrc
 
 The launcher passes it as `ANTHROPIC_AUTH_TOKEN` and drops `CLAUDE_CODE_OAUTH_TOKEN`, because Claude
 prefers a stale `.credentials.json` in the home over `CLAUDE_CODE_OAUTH_TOKEN`. One token serves
-every mode's home. A backend whose `base_url_var` names an environment variable (a third-party
-Anthropic-compatible endpoint) gets it as `ANTHROPIC_BASE_URL`; if that variable is empty the launch
-exits non-zero, so the backend's key is never sent to Anthropic. If the token variable is empty and neither `ANTHROPIC_AUTH_TOKEN` nor
-`ANTHROPIC_API_KEY` is set, the launcher warns and launches anyway, and Claude asks you to `/login`
-once per home.
+every mode's home.
+
+If a backend names an `auth_var` and that variable is empty, the launch exits non-zero naming it: it
+does not fall back to another account. Without `auth_var`, if `CLAUDE_CODE_OAUTH_TOKEN`,
+`ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` are all empty, the launcher warns and launches anyway,
+and Claude asks you to `/login` once per home.
+
+A backend's `base_url_var` names the environment variable that holds a third-party
+Anthropic-compatible endpoint, passed as `ANTHROPIC_BASE_URL`. Such a backend must also name its
+`auth_var`; if either field's variable is empty, or `auth_var` is missing, the launch exits non-zero.
+The endpoint gets that token only: `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` are removed from
+the agent's environment.
+
+The launcher records that endpoint in `HAT_EXPORTED_BASE_URL`. A `hat` started inside the session
+with its own token but no `base_url_var` drops the inherited endpoint; an `ANTHROPIC_BASE_URL` you
+exported yourself is passed through.
 
 ### Claude first run
 

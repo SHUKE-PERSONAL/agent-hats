@@ -190,26 +190,42 @@ claude_seed_home() {
       then .statusLine = {type: "command", command: ("bash \"" + $s + "\"")} else . end' --arg s "$statusline"
 }
 
-# Claude authenticates with a `claude setup-token` token, read from the
-# backend's auth_var or CLAUDE_CODE_OAUTH_TOKEN and exported as
-# ANTHROPIC_AUTH_TOKEN, because CLAUDE_CODE_OAUTH_TOKEN loses to a stale
-# .credentials.json in the home. Without one, Claude uses whatever other auth
-# it finds (API key, cloud provider, or a /login stored in the home). A
-# backend's base_url_var names its endpoint (a third-party Anthropic-compatible
-# API); an unset one stops the launch so its key never goes to Anthropic.
+# Claude authenticates with a `claude setup-token` token, exported as
+# ANTHROPIC_AUTH_TOKEN because CLAUDE_CODE_OAUTH_TOKEN loses to a stale
+# .credentials.json in the home. A backend's auth_var names the only variable
+# its token is read from; an empty one stops the launch rather than run on
+# another account. Otherwise the token is CLAUDE_CODE_OAUTH_TOKEN, and without
+# one Claude uses whatever other auth it finds (API key, cloud provider, or a
+# /login stored in the home).
+# A backend's base_url_var names its endpoint (a third-party Anthropic-compatible
+# API). It gets that backend's token only, so auth_var is required and the
+# Anthropic credentials are removed. HAT_EXPORTED_BASE_URL records the endpoint,
+# so a hat started inside that session with its own token can tell it from one
+# the user exported and drop it.
 claude_auth() {
-  local var="${auth_var:-CLAUDE_CODE_OAUTH_TOKEN}"
+  local var="${auth_var:-CLAUDE_CODE_OAUTH_TOKEN}" token url
   [[ "$var" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "backend '$backend' has invalid auth_var '$var'"
   if [ -n "$base_url_var" ]; then
+    [ -n "$auth_var" ] || die "backend '$backend' has base_url_var but no auth_var to name its token variable"
     [[ "$base_url_var" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "backend '$backend' has invalid base_url_var '$base_url_var'"
-    [ -n "${!base_url_var:-}" ] || die "backend '$backend' needs its endpoint in $base_url_var, which is not set"
-    export ANTHROPIC_BASE_URL="${!base_url_var}"
+    url="${!base_url_var:-}"
+    [ -n "$url" ] || die "backend '$backend' needs its endpoint in $base_url_var, which is not set"
   fi
-  if [ -n "${!var:-}" ]; then
-    export ANTHROPIC_AUTH_TOKEN="${!var}"
-    unset CLAUDE_CODE_OAUTH_TOKEN
-  elif [ -z "${ANTHROPIC_AUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ]; then
-    warn "$var is not set; Claude will ask you to log in (run 'claude setup-token' and export $var to skip that)"
+  token="${!var:-}"
+  if [ -z "$token" ]; then
+    [ -z "$auth_var" ] || die "backend '$backend' needs its token in $var, which is not set"
+    [ -n "${ANTHROPIC_AUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ] \
+      || warn "$var is not set; Claude will ask you to log in (run 'claude setup-token' and export $var to skip that)"
+    return 0
+  fi
+  export ANTHROPIC_AUTH_TOKEN="$token"
+  unset CLAUDE_CODE_OAUTH_TOKEN
+  if [ -n "$base_url_var" ]; then
+    export ANTHROPIC_BASE_URL="$url" HAT_EXPORTED_BASE_URL="$url"
+    unset ANTHROPIC_API_KEY
+  else
+    [ "${ANTHROPIC_BASE_URL:-}" != "${HAT_EXPORTED_BASE_URL:-}" ] || unset ANTHROPIC_BASE_URL
+    unset HAT_EXPORTED_BASE_URL
   fi
 }
 
