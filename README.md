@@ -351,6 +351,10 @@ files and never touches yours.
 bash test/run.sh
 ```
 
+The suite needs Bash, `git`, `jq`, awk, sed, grep and the GNU coreutils, diffutils and findutils. `git` and `jq` may be
+anywhere on your `PATH`; the rest must be in `/usr/bin` or `/bin`. Without util-linux `script`, the interactive
+`hatcheck find` checks are skipped.
+
 CI runs the same command on every pull request and push to `main`.
 
 ## License

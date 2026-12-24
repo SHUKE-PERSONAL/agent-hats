@@ -10,11 +10,19 @@ fails=0
 ok()   { printf 'ok   %s\n' "$1"; }
 fail() { printf 'FAIL %s\n' "$1"; fails=$((fails + 1)); }
 check() { local name="$1"; shift; if "$@"; then ok "$name"; else fail "$name"; fi; }
+abort() { printf 'test/run.sh: %s\n' "$*" >&2; exit 1; }
+# setup <command...>: a fixture step the checks after it depend on.
+setup() { "$@" || abort "setup failed: $*"; }
+# wrap <dir> <tool>: a stub in <dir> that runs the tool from wherever PATH has it now.
+wrap() {
+  local real; real="$(type -P "$2")" || abort "$2 not found on PATH"
+  printf '#!%s\nexec %q "$@"\n' "$BASH" "$real" > "$1/$2"; chmod +x "$1/$2"
+}
 
 # A BASH_ENV script runs in every child bash and can reorder PATH past the stubs.
 unset BASH_ENV
 export HOME="$tmp/home"
-mkdir -p "$HOME" "$tmp/stub"
+mkdir -p "$HOME" "$tmp/stub" "$tmp/tools"
 cat > "$tmp/stub/claude" <<'STUB'
 #!/usr/bin/env bash
 { echo "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR"
@@ -26,7 +34,12 @@ cat > "$tmp/stub/claude" <<'STUB'
 } > "$HOME/claude.log"
 STUB
 chmod +x "$tmp/stub/claude"
-base_path="/usr/bin:/bin"
+# jq and git may live elsewhere. Wrap them rather than add their directory, which
+# can also hold the host's claude, copilot or gh.
+for t in jq git; do
+  PATH=/usr/bin:/bin type -P "$t" >/dev/null || wrap "$tmp/tools" "$t"
+done
+base_path="$tmp/tools:/usr/bin:/bin"
 export PATH="$tmp/stub:$base_path"
 unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_BASE_URL MY_TOK MY_URL MY_GH_TOK
 # Host gh credentials would let the real gh answer `gh auth token`.
@@ -142,8 +155,10 @@ agentic='.autoCompactEnabled == true and .awaySummaryEnabled == false and .spinn
 check "agentic defaults seeded" jqf "$cfg/settings.json" "$agentic"
 
 repo_main="$tmp/repo-main"
-git init -q "$repo_main" && git -C "$repo_main" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init \
-  && git -C "$repo_main" worktree add -q "$tmp/repo-wt" 2>/dev/null && mkdir -p "$tmp/repo-wt/sub"
+setup git init -q "$repo_main"
+setup git -C "$repo_main" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+setup git -C "$repo_main" worktree add -q "$tmp/repo-wt"
+setup mkdir -p "$tmp/repo-wt/sub"
 (cd "$tmp/repo-wt/sub" && "$HOME/.local/bin/hat" explore)
 check "worktree subdir trusts the git common root" jqf "$cfg/.claude.json" '.projects[$d].hasTrustDialogAccepted == true' --arg d "$(mixed "$repo_main")"
 check "worktree path itself is not keyed" jqf "$cfg/.claude.json" '.projects | has($d) | not' --arg d "$(mixed "$tmp/repo-wt")"
@@ -418,7 +433,7 @@ cp -p "$tmp/mat-backends.json" "$matcfg/backends.json"
 
 # jq absent: PATH holds only the stubs and wrappers for the tools the launcher needs
 nojq="$tmp/nojq"; mkdir -p "$nojq"
-for t in bash cp mkdir; do printf '#!/bin/sh\nexec /usr/bin/%s "$@"\n' "$t" > "$nojq/$t"; chmod +x "$nojq/$t"; done
+for t in bash cp mkdir; do wrap "$nojq" "$t"; done
 for k in claude copilot; do
   nojq_home="$HOME/.agent-hats/homes/live-$k"; rm -rf "$nojq_home" "$HOME/$k.log"
   out="$(cd "$work" && PATH="$tmp/stub:$nojq" COPILOT_GITHUB_TOKEN=github_pat_x "$HOME/.local/bin/hat" live --kind "$k" 2>&1)"; rc=$?
@@ -481,7 +496,7 @@ if command -v cygpath >/dev/null && [ -n "${COMSPEC:-}" ]; then
   check "default Git Bash settings still link, not copy" test -L "$live_home/skills/defmsys"
 fi
 mkdir -p "$HOME/.claude/skills/broken"; echo broken > "$HOME/.claude/skills/broken/SKILL.md"
-printf '#!/bin/sh\ncase "$*" in *skills/broken*) exit 1 ;; esac\nexec /usr/bin/cp "$@"\n' > "$tmp/noln/cp"; chmod +x "$tmp/noln/cp"
+printf '#!/bin/sh\ncase "$*" in *skills/broken*) exit 1 ;; esac\nexec %q "$@"\n' "$(type -P cp)" > "$tmp/noln/cp"; chmod +x "$tmp/noln/cp"
 out="$(cd "$work" && PATH="$tmp/noln:$PATH" COMSPEC="$tmp/noln/ln" "$HOME/.local/bin/hat" live 2>&1)"; rc=$?
 rm -f "$tmp/noln/cp"
 check "an uncopyable personal skill does not stop live" test "$rc" -eq 0
@@ -534,7 +549,7 @@ check "projects that cannot be linked do not stop the launch" test "$rc" -eq 0
 check "a home that cannot link keeps its own folder" bash -c '[ -d "$1" ] && [ ! -L "$1" ] && grep -qx kept "$1/p/s.jsonl" && [ ! -e "$1.pre-share" ]' _ "$nl"
 check "a failed link is named in a warning" grep -qF "could not link $nl to $shared" <<<"$out"
 mk_home failcp p; echo kept > "$HOME/.agent-hats/homes/failcp-claude/projects/p/failcp.jsonl"
-printf '#!/bin/sh\ncase "$*" in *failcp-claude/projects*) exit 1 ;; esac\nexec /usr/bin/cp "$@"\n' > "$tmp/noln/cp"; chmod +x "$tmp/noln/cp"
+printf '#!/bin/sh\ncase "$*" in *failcp-claude/projects*) exit 1 ;; esac\nexec %q "$@"\n' "$(type -P cp)" > "$tmp/noln/cp"; chmod +x "$tmp/noln/cp"
 out="$(cd "$work" && PATH="$tmp/noln:$PATH" "$HOME/.local/bin/hat" failcp 2>&1)"; rc=$?
 rm -f "$tmp/noln/cp"
 fc="$HOME/.agent-hats/homes/failcp-claude/projects"
@@ -623,7 +638,7 @@ check "hatcheck names no proprietary framework" bash -c '! grep -qwiE "mat|my-ai
 # A PATH with just the tools hatcheck needs: no pandoc, no fzf.
 minbin="$tmp/minbin"; mkdir -p "$minbin"
 for t in basename cat cksum cut date grep mkdir paste rm sort tee tr uname uniq; do
-  printf '#!%s\nexec %q "$@"\n' "$BASH" "$(command -v "$t")" > "$minbin/$t"; chmod +x "$minbin/$t"
+  wrap "$minbin" "$t"
 done
 out="$(AGENT_HATS_TICKETS_DIR="$tk" PATH="$minbin" "$BASH" "$repo/bin/hatcheck" view MT-2 impl 2>"$tmp/hc.err")"
 check "auto without pandoc falls back to the pager quietly" bash -c '[ "$1" = "$(printf "mt2 impl one\n\nmt2 impl two")" ] && [ ! -s "$2" ]' _ "$out" "$tmp/hc.err"
