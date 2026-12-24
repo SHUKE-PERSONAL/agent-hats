@@ -21,3 +21,29 @@ jobs:
           script -qec true /dev/null
       - name: Run tests
         run: bash test/run.sh
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash # Git Bash
+    steps:
+      - uses: actions/checkout@v5
+      # The suite leaves out checks when script, cygpath, COMSPEC or native symlinks are
+      # missing; make sure nothing is left out. Git Bash has no script, so copy MSYS2's:
+      # run from C:\msys64 it would see another /tmp.
+      - name: Provision jq and script
+        run: |
+          command -v jq >/dev/null || choco install jq -y --no-progress
+          msys=/c/msys64/usr/bin
+          [ -x "$msys/script.exe" ] || "$msys/pacman.exe" -Sy --noconfirm util-linux
+          cp "$msys/script.exe" /usr/bin/
+          command -v jq
+          script -qec 'test -t 0' /dev/null
+          command -v cygpath
+          [ -n "$COMSPEC" ]
+          MSYS=winsymlinks:nativestrict ln -s "$PWD" "$RUNNER_TEMP/link"
+          [ -L "$RUNNER_TEMP/link" ]
+      - name: Run tests
+        run: bash test/run.sh

@@ -355,7 +355,8 @@ The suite needs Bash, `git`, `jq`, awk, sed, grep and the GNU coreutils, diffuti
 anywhere on your `PATH`; the rest must be in `/usr/bin` or `/bin`. Without util-linux `script`, the interactive
 `hatcheck find` checks are skipped.
 
-CI runs the same command on every pull request and push to `main`.
+CI runs the same command on Ubuntu and on Windows (Git Bash) for every pull request and push to `main`. Both jobs
+provision `jq` and `script` first, and fail if they cannot, so no check is skipped there.
 
 ## License
 
