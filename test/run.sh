@@ -177,6 +177,22 @@ before="$(cksum "$cfg/.claude.json" "$cfg/settings.json")"
 (cd "$plain" && "$HOME/.local/bin/hat" explore)
 check "seeded files are not rewritten" test "$(cksum "$cfg/.claude.json" "$cfg/settings.json")" = "$before"
 
+# only_trusted <dir> <key>: launched in <dir>, a home without state trusts exactly <key>.
+only_trusted() {
+  rm -f "$cfg/.claude.json"
+  (cd "$1" && "$HOME/.local/bin/hat" explore) || return 1
+  jqf "$cfg/.claude.json" '.projects | keys == [$d]' --arg d "$2"
+}
+setup git init -q "$tmp/super"
+setup git -C "$tmp/super" -c protocol.file.allow=always submodule --quiet add "$repo_main" lib
+setup mkdir -p "$tmp/super/lib/sub" "$tmp/bare"
+setup git clone -q --bare "$repo_main" "$tmp/bare/repo.git"
+setup git -C "$tmp/bare/repo.git" worktree add -q "$tmp/bare-wt"
+setup mkdir -p "$tmp/bare-wt/sub"
+check "submodule subdir trusts only the submodule" only_trusted "$tmp/super/lib/sub" "$(mixed "$tmp/super/lib" -l)"
+check "bare clone's worktree subdir trusts only that worktree" only_trusted "$tmp/bare-wt/sub" "$(mixed "$tmp/bare-wt" -l)"
+check "inside a bare clone only the cwd is trusted" only_trusted "$tmp/bare/repo.git" "$(mixed "$tmp/bare/repo.git")"
+
 user_set="$HOME/.claude/settings.json"
 # retention <hat's settings> [user settings]: write both (no user file without $2),
 # launch, and leave the output and status in $out and $rc.
