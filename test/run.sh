@@ -625,6 +625,31 @@ check "null usage holds the last value" test "$(sl "$nulled" 256000)" = "Opus | 
 check "null usage without history shows a placeholder" test "$(sl "${nulled/s1/s2}" 256000)" = "Opus | proj | --/256k"
 check "empty input prints Claude" test "$(printf '' | bash "$repo/bin/hat-statusline")" = "Claude"
 
+# sl_in <dir>: the status line for a session in <dir>. counts: only its line counts.
+sl_in() { sl '{"model":{"display_name":"Opus"},"cwd":"'"$1"'","context_window":{"context_window_size":1000000,"current_usage":{"input_tokens":1000}}}'; }
+counts() { sl_in "$1" | grep -o '(+[0-9]* -[0-9]*)'; }
+sl_repo="$tmp/sl-repo"
+setup git init -q "$sl_repo"
+setup git -C "$sl_repo" symbolic-ref HEAD refs/heads/main
+printf '1\n2\n3\n4\n5\n' > "$sl_repo/f"
+setup git -C "$sl_repo" add f
+check "staged lines count before the first commit" test "$(counts "$sl_repo" 2>"$tmp/sl.err")" = "(+5 -0)"
+check "no first commit leaves stderr empty" test ! -s "$tmp/sl.err"
+setup git -C "$sl_repo" -c user.name=t -c user.email=t@t commit -q -m init
+check "a clean repository shows no counts" test "$(sl_in "$sl_repo")" = "Opus | sl-repo@main | 1k/1.0m (0%)"
+printf '1\n2\n3\n4\n5\n' > "$sl_repo/g"
+setup git -C "$sl_repo" add g
+check "staged lines count" test "$(counts "$sl_repo")" = "(+5 -0)"
+printf '6\n7\n' >> "$sl_repo/g"
+check "staged and unstaged lines count together" test "$(counts "$sl_repo")" = "(+7 -0)"
+setup git -C "$sl_repo" -c user.name=t -c user.email=t@t commit -q -a -m g
+printf '6\n' >> "$sl_repo/f"
+setup git -C "$sl_repo" add f
+printf '1\n2\n3\n4\n5\n' > "$sl_repo/f"
+check "a staged line reverted in the working tree is not counted" test "$(sl_in "$sl_repo")" = "Opus | sl-repo@main | 1k/1.0m (0%)"
+mkdir -p "$tmp/sl-plain"
+check "a folder outside git shows no counts" test "$(sl_in "$tmp/sl-plain")" = "Opus | sl-plain | 1k/1.0m (0%)"
+
 # --- the example table resolves ---
 cp "$repo/backends.example.json" "$con/backends.json"
 launch hard
