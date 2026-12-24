@@ -138,7 +138,8 @@ check "live uses live-claude" grep -qx live "$HOME/.agent-hats/homes/live-claude
 check "adhoc uses adhoc-claude" grep -qx adhoc "$HOME/.agent-hats/homes/adhoc-claude/CLAUDE.md"
 
 # --- claude home seeding ---
-mixed() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+# mixed <path> [cygpath flags]: -l expands 8.3 names (RUNNER~1), as git reports paths.
+mixed() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "${@:2}" "$1"; else printf '%s' "$1"; fi; }
 jqf() { jq -e "${@:3}" "$2" "$1" >/dev/null; }
 plain="$tmp/plain"; mkdir -p "$plain"
 rm -rf "$cfg"
@@ -160,8 +161,8 @@ setup git -C "$repo_main" -c user.name=t -c user.email=t@t commit -q --allow-emp
 setup git -C "$repo_main" worktree add -q "$tmp/repo-wt"
 setup mkdir -p "$tmp/repo-wt/sub"
 (cd "$tmp/repo-wt/sub" && "$HOME/.local/bin/hat" explore)
-check "worktree subdir trusts the git common root" jqf "$cfg/.claude.json" '.projects[$d].hasTrustDialogAccepted == true' --arg d "$(mixed "$repo_main")"
-check "worktree path itself is not keyed" jqf "$cfg/.claude.json" '.projects | has($d) | not' --arg d "$(mixed "$tmp/repo-wt")"
+check "worktree subdir trusts the git common root" jqf "$cfg/.claude.json" '.projects[$d].hasTrustDialogAccepted == true' --arg d "$(mixed "$repo_main" -l)"
+check "worktree path itself is not keyed" jqf "$cfg/.claude.json" '.projects | has($d) | not' --arg d "$(mixed "$tmp/repo-wt" -l)"
 
 jq '.numStartups = 7 | .projects[$d].allowedTools = ["Bash"]' --arg d "$(mixed "$plain")" "$cfg/.claude.json" > "$tmp/s.json" && mv "$tmp/s.json" "$cfg/.claude.json"
 printf '{"theme": "light", "awaySummaryEnabled": true, "env": {"FOO": "bar", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "0"}}\n' > "$cfg/settings.json"
@@ -537,7 +538,8 @@ mk_home empty x; rmdir "$HOME/.agent-hats/homes/empty-claude/projects/x"
 (cd "$work" && "$HOME/.local/bin/hat" empty >/dev/null 2>&1)
 check "an empty projects folder is just linked" bash -c '[ -L "$1/projects" ] && [ ! -e "$1/projects.pre-share" ]' _ "$HOME/.agent-hats/homes/empty-claude"
 echo own > "$HOME/.agent-hats/own.md"; mkdir -p "$HOME/.agent-hats/homes/own-claude" "$tmp/elsewhere"
-ln -s "$tmp/elsewhere" "$HOME/.agent-hats/homes/own-claude/projects" 2>/dev/null || true
+# nativestrict: Git Bash would otherwise copy, and the check below would not run.
+MSYS=winsymlinks:nativestrict ln -s "$tmp/elsewhere" "$HOME/.agent-hats/homes/own-claude/projects" 2>/dev/null || true
 if [ -L "$HOME/.agent-hats/homes/own-claude/projects" ]; then
   (cd "$work" && "$HOME/.local/bin/hat" own >/dev/null 2>&1)
   check "a home's own projects link is left alone" test "$(readlink "$HOME/.agent-hats/homes/own-claude/projects")" = "$tmp/elsewhere"
@@ -696,7 +698,10 @@ check "web view re-renders when a source is newer" test "$(wc -l < "$tmp/pandoc.
 # A failing opener falls back to the pager: quietly on auto, with a warning on --web.
 xo="$tmp/xdgfail"; mkdir -p "$xo"
 cp "$gb/pandoc" "$xo/pandoc"
-printf '#!%s\nexit 17\n' "$BASH" > "$xo/xdg-open"; chmod +x "$xo/xdg-open"
+printf '#!%s\nexit 17\n' "$BASH" > "$xo/xdg-open"
+# hatcheck picks the opener by uname; on Git Bash it would never try xdg-open.
+printf '#!%s\necho Linux\n' "$BASH" > "$xo/uname"
+chmod +x "$xo"/*
 xorun() { AGENT_HATS_TICKETS_DIR="$tk" DISPLAY=:0 PATH="$xo:$PATH" "$hcbin" view MT-2 impl "$@" 2>"$tmp/hc.err"; }
 out="$(xorun --web)"; rc=$?
 check "--web with a failing opener warns and pages" bash -c '[ "$1" -eq 0 ] && [ "$2" = "$(printf "mt2 impl one\n\nmt2 impl two")" ] && grep -q "xdg-open failed" "$3"' _ "$rc" "$out" "$tmp/hc.err"
