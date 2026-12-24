@@ -103,6 +103,65 @@ command -v "$kind" >/dev/null 2>&1 || die "$kind not found on PATH"
 
 home="$HOME/.agent-hats/homes/$mode-$kind"
 
+# Launches of one hat take turns writing its home. The lock is a file holding
+# its owner's PID, held from the first write until just before exec, never while
+# the agent runs.
+lock="$home.lock"
+lock_timeout="${HAT_LOCK_TIMEOUT:-30}"
+
+# create_lock <file>: create it with our PID; fails if it exists. noclobber opens
+# with O_EXCL, so one of several callers wins. mkdir is no substitute: the one in
+# Ubuntu 26.04 (uutils) can succeed for two callers. macOS and Git Bash lack flock.
+create_lock() { (set -C; printf '%s\n' "$$" > "$1") 2>/dev/null; }
+
+# remove_lock <deadline, in SECONDS>: retry, as Windows can refuse to delete a
+# file a waiter is reading. Only rm's status counts: once it succeeds, a lock at
+# this path is another launch's.
+remove_lock() {
+  until rm -f "$lock" 2>/dev/null; do
+    [ "$SECONDS" -lt "$1" ] || return 1
+    sleep 0.1
+  done
+}
+
+# The PID in the lock; empty while its owner has yet to finish writing it.
+lock_owner() {
+  local pid
+  { read -r pid < "$lock"; } 2>/dev/null && printf '%s' "$pid" || true
+}
+
+# Wait for the lock, taking it over from a dead owner. Several waiters can see
+# the same dead PID, and a slow one must not remove the lock a faster one has
+# since taken: only the waiter that creates $lock.break may remove it, after
+# checking that it still names the dead PID.
+lock_home() {
+  local homes owner deadline
+  homes="$(dirname "$home")"
+  [[ "$lock_timeout" =~ ^[0-9]+$ ]] || die "HAT_LOCK_TIMEOUT must be a whole number of seconds, not '$lock_timeout'"
+  lock_timeout=$((10#$lock_timeout))
+  mkdir -p "$homes" && [ -w "$homes" ] || die "cannot write to $homes"
+  deadline=$((SECONDS + lock_timeout))
+  until create_lock "$lock"; do
+    owner="$(lock_owner)"
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null && create_lock "$lock.break"; then
+      # A subshell, so that its trap drops $lock.break even if a signal ends us.
+      if (trap 'rm -f "$lock.break"' EXIT; [ "$(lock_owner)" = "$owner" ] && remove_lock "$deadline"); then continue; fi
+    fi
+    [ "$SECONDS" -lt "$deadline" ] \
+      || die "gave up after ${lock_timeout}s waiting for $lock${owner:+, held by process $owner}; if no other hat is starting, delete $lock*"
+    sleep 0.1
+  done
+  trap unlock_home EXIT
+}
+
+# Runs before exec, and as the EXIT trap when a launch fails. The agent keeps
+# this PID, so a lock left behind would look live for as long as it runs: never
+# start it then. Once this process is gone, the next launch takes the lock over.
+unlock_home() {
+  trap - EXIT
+  remove_lock $((SECONDS + lock_timeout)) || die "cannot remove $lock; $kind not started"
+}
+
 # A backend's auth_var names the only variable its token is read from; an
 # empty one stops the launch rather than fall back to another account.
 # Otherwise Copilot's token precedence is COPILOT_GITHUB_TOKEN > GH_TOKEN >
@@ -363,6 +422,7 @@ fi
 
 case "$kind" in
   claude)
+    lock_home
     mkdir -p "$home"
     # Copy (never symlink) on every launch so source edits apply on next start.
     cp -f "$src" "$home/CLAUDE.md"
@@ -374,6 +434,7 @@ case "$kind" in
     CLAUDE_CODE_AUTO_COMPACT_WINDOW="$(compact_window)"
     export CLAUDE_CODE_AUTO_COMPACT_WINDOW
     if [ -n "$start_prompt" ]; then set -- "$start_prompt"; fi
+    unlock_home
     # --disallowedTools takes a list: the space form would swallow a following
     # prompt as a tool name, so pass its one value in the --flag=value form.
     exec claude "--model=$model" --effort "$effort" --dangerously-skip-permissions \
@@ -381,6 +442,7 @@ case "$kind" in
     ;;
   copilot)
     token="$(copilot_token)" || exit 1
+    lock_home
     mkdir -p "$home"
     cp -f "$src" "$home/copilot-instructions.md"
     copilot_trust_cwd
@@ -390,6 +452,7 @@ case "$kind" in
     export COPILOT_SETUP_TERMINAL=false
     export COPILOT_GITHUB_TOKEN="$token"
     if [ -n "$start_prompt" ]; then set -- -i "$start_prompt"; fi
+    unlock_home
     exec copilot --yolo --model "$model" --effort "$effort" "$@"
     ;;
 esac

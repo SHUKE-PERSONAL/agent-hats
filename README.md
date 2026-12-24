@@ -89,6 +89,8 @@ Each launch:
 3. Creates the config home if absent and copies the constitution to the kind's prompt file,
    overwriting it — edits to the source take effect on the next launch.
 4. For `claude`, pre-answers the first-run prompts (see [Claude first run](#claude-first-run)).
+   Launches of the same mode and kind take turns up to here (see
+   [Simultaneous launches](#simultaneous-launches)).
 5. Runs, for `claude`:
 
    ```sh
@@ -124,6 +126,14 @@ hat live -- "fix the bug"    # default backend, initial prompt
 
 `hat audit` needs no request, so with no agent arguments it starts with the prompt
 `Run one audit pass.` (for `copilot`, via `-i`). Any argument replaces it: `hat audit -- "audit PR #7"`.
+
+### Simultaneous launches
+
+You can start the same hat several times at once. While a launch prepares the config home it holds
+the lock `~/.agent-hats/homes/<mode>-<kind>.lock`, and it releases the lock just before the agent
+starts, so a running agent never blocks another launch. A lock whose process is gone is taken over.
+Otherwise a launch waits up to `HAT_LOCK_TIMEOUT` seconds (default 30), then exits non-zero naming
+the lock; if no other hat is starting, delete it and any `<mode>-<kind>.lock.break` beside it.
 
 ### Model and effort
 
