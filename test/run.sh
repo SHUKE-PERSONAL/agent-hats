@@ -30,8 +30,11 @@ cat > "$tmp/stub/claude" <<'STUB'
   echo "ANTHROPIC_AUTH_TOKEN=${ANTHROPIC_AUTH_TOKEN:-}"
   echo "CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN:-}"
   echo "ANTHROPIC_BASE_URL=${ANTHROPIC_BASE_URL:-}"
+  echo "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}"
   for a in "$@"; do echo "ARG=$a"; done
 } > "$HOME/claude.log"
+# NEST=<hat args>: start another hat from this session's environment.
+if [ -n "${NEST:-}" ]; then nest="$NEST"; unset NEST; exec "$HOME/.local/bin/hat" explore $nest; fi
 STUB
 chmod +x "$tmp/stub/claude"
 # jq and git may live elsewhere. Wrap them rather than add their directory, which
@@ -41,7 +44,7 @@ for t in jq git; do
 done
 base_path="$tmp/tools:/usr/bin:/bin"
 export PATH="$tmp/stub:$base_path"
-unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_BASE_URL MY_TOK MY_URL MY_GH_TOK
+unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_BASE_URL HAT_EXPORTED_BASE_URL MY_TOK MY_TOK2 MY_URL MY_GH_TOK
 # Host gh credentials would let the real gh answer `gh auth token`.
 unset GH_TOKEN GITHUB_TOKEN COPILOT_GITHUB_TOKEN
 export GH_CONFIG_DIR="$tmp/gh-config"
@@ -186,6 +189,7 @@ check "no token warns naming CLAUDE_CODE_OAUTH_TOKEN" grep -qF "CLAUDE_CODE_OAUT
 check "no token still launches" grep -qx "ANTHROPIC_AUTH_TOKEN=" "$HOME/claude.log"
 out="$(CLAUDE_CODE_OAUTH_TOKEN= ANTHROPIC_API_KEY=sk-key "$HOME/.local/bin/hat" explore 2>&1)"
 check "other Claude auth suppresses the warning" test -z "$out"
+check "ANTHROPIC_API_KEY stays without a backend" grep -qx "ANTHROPIC_API_KEY=sk-key" "$HOME/claude.log"
 CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-x "$HOME/.local/bin/hat" explore
 check "token exported as ANTHROPIC_AUTH_TOKEN" grep -qx "ANTHROPIC_AUTH_TOKEN=sk-ant-oat-x" "$HOME/claude.log"
 check "CLAUDE_CODE_OAUTH_TOKEN not passed on" grep -qx "CLAUDE_CODE_OAUTH_TOKEN=" "$HOME/claude.log"
@@ -312,6 +316,10 @@ rm -f "$tmp/stub/gh"
 unset COPILOT_GITHUB_TOKEN; export COPILOT_GITHUB_TOKEN=github_pat_fine
 args() { grep '^ARG=' "$HOME/$1.log" | head -n "$2" | tr '\n' ' '; }
 launch() { rm -f "$HOME/claude.log" "$HOME/copilot.log"; out="$(cd "$work" && "$HOME/.local/bin/hat" explore "$@" 2>&1)"; rc=$?; }
+# refused <text>: the last launch failed naming <text> and started no claude.
+refused() { [ "$rc" -ne 0 ] && grep -qF -- "$1" <<<"$out" && [ ! -e "$HOME/claude.log" ]; }
+# saw <VAR=value>...: the last claude had each of these; VAR= means empty or unset.
+saw() { local line; for line in "$@"; do grep -qxF -- "$line" "$HOME/claude.log" || return 1; done; }
 
 launch
 check "no table: built-in defaults" test "$(args claude 3)" = "ARG=--model=opus[1m] ARG=--effort ARG=high "
@@ -325,6 +333,8 @@ cat > "$matcfg/backends.json" <<'JSON'
   {"nickname": "sonnet", "kind": "claude", "default_model": "sonnet[1m]", "default_effort": "low", "config_dir": "claudew", "prompt_file": "X.md"},
   {"nickname": "bare", "kind": "claude", "default_model": "", "default_effort": null},
   {"nickname": "tok", "kind": "claude", "auth_var": "MY_TOK"},
+  {"nickname": "tok2", "kind": "claude", "auth_var": "MY_TOK2"},
+  {"nickname": "noauth", "kind": "claude", "base_url_var": "MY_URL"},
   {"nickname": "badtok", "kind": "claude", "auth_var": "MY-TOK"},
   {"nickname": "third", "kind": "claude", "auth_var": "MY_TOK", "base_url_var": "MY_URL"},
   {"nickname": "cop", "kind": "copilot", "default_model": "gpt-5.6-luna", "default_effort": "max"},
@@ -359,15 +369,36 @@ check "empty entry fields fall back per field" test "$(args claude 3)" = "ARG=--
 MY_TOK=sk-mine CLAUDE_CODE_OAUTH_TOKEN=sk-default launch --backend tok
 check "backend auth_var supplies the token" grep -qx "ANTHROPIC_AUTH_TOKEN=sk-mine" "$HOME/claude.log"
 check "backend token keeps default model" test "$(args claude 3)" = "ARG=--model=opus[1m] ARG=--effort ARG=high "
-CLAUDE_CODE_OAUTH_TOKEN=sk-default launch --backend tok
-check "unset auth_var warns naming it" bash -c '[ "$1" -eq 0 ] && grep -qF "MY_TOK is not set" <<<"$2"' _ "$rc" "$out"
-MY_TOK=k MY_URL=https://example.test launch --backend third
-check "base_url_var sets ANTHROPIC_BASE_URL" bash -c 'grep -qx "ANTHROPIC_BASE_URL=https://example.test" "$1" && grep -qx "ANTHROPIC_AUTH_TOKEN=k" "$1"' _ "$HOME/claude.log"
+# no_fallback <backend> [VAR]: with MY_TOK unset and VAR the only other credential, the launch is refused.
+no_fallback() (
+  unset CLAUDE_CODE_OAUTH_TOKEN; export MY_URL=https://example.test
+  [ -z "${2:-}" ] || export "$2=sk-other"
+  launch --backend "$1"; refused "MY_TOK, which is not set"
+)
+for b in tok third; do
+  check "unset auth_var is refused naming it ($b)" no_fallback "$b"
+  for v in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN; do
+    check "unset auth_var does not fall back to $v ($b)" no_fallback "$b" "$v"
+  done
+done
+MY_URL=https://example.test launch --backend noauth
+check "base_url_var without auth_var is refused naming the field" refused "no auth_var"
+MY_TOK=k MY_URL=https://example.test ANTHROPIC_API_KEY=sk-key CLAUDE_CODE_OAUTH_TOKEN=sk-default launch --backend third
+check "base_url_var sets ANTHROPIC_BASE_URL" saw ANTHROPIC_BASE_URL=https://example.test ANTHROPIC_AUTH_TOKEN=k
+check "a base_url_var launch removes the Anthropic credentials" saw ANTHROPIC_API_KEY= CLAUDE_CODE_OAUTH_TOKEN=
+NEST="--backend tok2" MY_TOK=k MY_TOK2=k2 MY_URL=https://example.test launch --backend third
+check "a nested hat with its own token drops the parent's endpoint" saw ANTHROPIC_AUTH_TOKEN=k2 ANTHROPIC_BASE_URL=
+NEST="--model nested" MY_TOK=k MY_URL=https://example.test launch --backend third
+check "a nested hat without its own token keeps the parent's pair" saw ARG=--model=nested ANTHROPIC_AUTH_TOKEN=k ANTHROPIC_BASE_URL=https://example.test
+MY_TOK=k ANTHROPIC_BASE_URL=https://user.test launch --backend tok
+check "a user's ANTHROPIC_BASE_URL passes through" saw ANTHROPIC_AUTH_TOKEN=k ANTHROPIC_BASE_URL=https://user.test
+MY_TOK=k ANTHROPIC_BASE_URL=https://user.test HAT_EXPORTED_BASE_URL=https://example.test launch --backend tok
+check "a user's ANTHROPIC_BASE_URL passes through a nested hat" saw ANTHROPIC_AUTH_TOKEN=k ANTHROPIC_BASE_URL=https://user.test
 MY_TOK=k launch --backend third
 check "unset base_url_var exits non-zero naming it" bash -c '[ "$1" -ne 0 ] && grep -qF "MY_URL, which is not set" <<<"$2"' _ "$rc" "$out"
 check "unset base_url_var does not launch" test ! -e "$HOME/claude.log"
-launch --backend tok
-check "no base_url_var leaves ANTHROPIC_BASE_URL alone" grep -qx "ANTHROPIC_BASE_URL=" "$HOME/claude.log"
+MY_TOK=k launch --backend tok
+check "no base_url_var sets no ANTHROPIC_BASE_URL" saw ANTHROPIC_AUTH_TOKEN=k ANTHROPIC_BASE_URL=
 launch --backend badtok
 check "invalid auth_var exits non-zero" bash -c '[ "$1" -ne 0 ] && grep -qF "invalid auth_var" <<<"$2"' _ "$rc" "$out"
 launch --backend cop
