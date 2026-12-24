@@ -37,9 +37,9 @@ cat > "$tmp/stub/claude" <<'STUB'
 if [ -n "${NEST:-}" ]; then nest="$NEST"; unset NEST; exec "$HOME/.local/bin/hat" explore $nest; fi
 STUB
 chmod +x "$tmp/stub/claude"
-# jq and git may live elsewhere. Wrap them rather than add their directory, which
+# These may live elsewhere. Wrap them rather than add their directory, which
 # can also hold the host's claude, copilot or gh.
-for t in jq git; do
+for t in jq git git-upload-pack; do
   PATH=/usr/bin:/bin type -P "$t" >/dev/null || wrap "$tmp/tools" "$t"
 done
 base_path="$tmp/tools:/usr/bin:/bin"
