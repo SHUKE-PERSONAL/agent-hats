@@ -280,9 +280,14 @@ Any other difference keeps the default home's file, whatever the dates. The old 
 beside the link as `projects.pre-share` (or `session-state.pre-share`), and for the files the
 launcher lists as differing it holds the only copy of the hat's version: copy anything you need
 from those before you delete it. If another agent on the same home has a file open, Windows
-refuses the move and the merge waits for a later launch. A home whose session folder is already
-a link, wherever it points, is left alone. The link is a symlink or, on Windows without one, a
-junction; if neither works the home keeps its own folder, never a copy.
+refuses the move and the merge waits for a later launch. The link is a symlink or, on Windows
+without one, a junction; if neither works the home keeps its own folder, never a copy.
+
+A home whose session folder is already a link, wherever it points, is left alone. If you delete
+the default home's session folder, the next launch creates it again, empty, and the link works as
+before. If you pointed the link at a folder elsewhere that is now missing, the launch warns that
+this hat's sessions will not be saved: restore that folder, or delete the link to share the
+default home's again.
 
 ### Copilot token
 

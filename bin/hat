@@ -354,13 +354,20 @@ merge_sessions() {
 # merged in once with merge_sessions, then kept beside the link as
 # <name>.pre-share, so a file that diverged loses nothing; a second pass after
 # linking picks up what an agent still running on the home wrote meanwhile. A
-# link the home already has, wherever it points, is left alone; where no link
-# can be made, the home keeps its own folder, never a copy that would drift.
+# link the home already has, wherever it points, is left alone. The default
+# home's folder is created first, so a link to it works again after that folder
+# was deleted; a link that still leads to no folder gets a warning, since the
+# agent cannot save through it. Where no link can be made, the home keeps its
+# own folder, never a copy that would drift.
 share_sessions() {
   local name="$1" shared="$2" own="$home/$1" aside=""
   diverged=()
-  [ -L "$own" ] && return 0
-  mkdir -p "$shared"
+  # A home linked elsewhere launches even when the default folder cannot be made.
+  mkdir -p "$shared" || [ -L "$own" ]
+  if [ -L "$own" ]; then
+    [ -d "$own" ] || warn "$own links to $(readlink "$own"), which is not a folder; this hat's sessions will not be saved"
+    return 0
+  fi
   rmdir "$own" 2>/dev/null || true  # an empty folder needs no merge
   if [ -d "$own" ]; then
     merge_sessions "$own" "$shared" || {
