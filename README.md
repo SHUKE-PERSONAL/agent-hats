@@ -273,13 +273,14 @@ share) and `<home>/session-state` to `~/.copilot/session-state`. Copilot's searc
 `session-store.db`, stays per home.
 
 A home that already has a session folder of its own is merged in once: files the default home
-lacks are copied, and where both have a file that differs the newer one wins, since transcripts
-only grow. The launcher names those files, and keeps the old folder beside the link as
-`projects.pre-share` (or `session-state.pre-share`); delete it once you are happy. If another
-agent on the same home has a file open, Windows refuses the move and the merge waits for a later
-launch. A home whose session folder is already a link, wherever it points, is left alone. The
-link is a symlink or, on Windows without one, a junction; if neither works the home keeps its
-own folder, never a copy.
+lacks are copied, and a file that only grew, as transcripts do, is taken in its longer form.
+Any other difference keeps the default home's file, whatever the dates. The old folder stays
+beside the link as `projects.pre-share` (or `session-state.pre-share`), and for the files the
+launcher lists as differing it holds the only copy of the hat's version: copy anything you need
+from those before you delete it. If another agent on the same home has a file open, Windows
+refuses the move and the merge waits for a later launch. A home whose session folder is already
+a link, wherever it points, is left alone. The link is a symlink or, on Windows without one, a
+junction; if neither works the home keeps its own folder, never a copy.
 
 ### Copilot token
 
