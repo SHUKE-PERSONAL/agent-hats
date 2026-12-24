@@ -49,7 +49,7 @@ unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_BASE_URL HAT_EXPORTED_BAS
 unset GH_TOKEN GITHUB_TOKEN COPILOT_GITHUB_TOKEN
 export GH_CONFIG_DIR="$tmp/gh-config"
 export CLAUDE_CODE_OAUTH_TOKEN=sk-test
-unset HAT_KIND HAT_BACKEND HAT_MODEL HAT_EFFORT
+unset HAT_KIND HAT_BACKEND HAT_MODEL HAT_EFFORT AGENT_HATS_TICKETS_DIR
 
 # --- install ---
 bash "$repo/install.sh" >/dev/null
@@ -67,7 +67,22 @@ con="$HOME/.agent-hats"
 for m in explore live adhoc audit; do
   check "install places $m.md" cmp -s "$repo/constitutions/$m.md" "$con/$m.md"
   check "$m.md states its role boundary" bash -c 'grep -q "^## Role boundary" "$1" && grep -q "^\*\*You do:\*\*" "$1" && grep -q "^\*\*You must not:\*\*" "$1"' _ "$con/$m.md"
+  line="$(grep -F -- '- **Ticket folder:**' "$con/$m.md")"
+  check "$m.md's ticket folder names the variable and the default" \
+    bash -c '[[ "$1" == *"\$AGENT_HATS_TICKETS_DIR/<KEY>/"*"~/.agent-hats/tickets/<KEY>/"* ]]' _ "$line"
 done
+
+# audit's duplicate search, run as written but for its placeholders. Both roots
+# hold a match, so each result shows which one was searched.
+dedup="$(grep '^grep .*<distinctive-term>|<file-name>' "$con/audit.md")"
+dedup="${dedup/<distinctive-term>|<file-name>/no-such-term|DUPNEEDLE}"
+dh="$tmp/dedup-home"; dt="$tmp/my tickets"
+setup mkdir -p "$dh/.agent-hats/tickets/D-1" "$dt/C-1"
+echo "a DUPNEEDLE b" | tee "$dh/.agent-hats/tickets/D-1/d-1-issue.md" > "$dt/C-1/c-1-issue.md"
+check "audit's duplicate search follows AGENT_HATS_TICKETS_DIR" \
+  test "$(HOME="$dh" AGENT_HATS_TICKETS_DIR="$dt" bash -c "$dedup")" = "$dt/C-1/c-1-issue.md"
+check "audit's duplicate search defaults to ~/.agent-hats/tickets" \
+  test "$(HOME="$dh" bash -c "$dedup")" = "$dh/.agent-hats/tickets/D-1/d-1-issue.md"
 check "constitutions avoid mat lifecycle and proprietary terms" \
   bash -c '! grep -niE "mat (live|explore|duo|adhoc)|supervisor|relay|baton|tmux|auto-refine|shuke" "$@"' _ "$repo"/constitutions/*.md
 out="$(bash "$repo/install.sh")"

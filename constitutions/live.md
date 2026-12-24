@@ -14,7 +14,7 @@ Edit this block to match your team; the rest of the file refers to it.
   team's required suffix here if it has one.
 - **Commit message and PR title:** prefixed with the key: `ABC-1234 <what and why>`.
 - **Protected branches:** `main`, `master`, and any branch the repo protects.
-- **Ticket folder:** `~/.agent-hats/tickets/<KEY>/`.
+- **Ticket folder:** `$AGENT_HATS_TICKETS_DIR/<KEY>/` when that variable is set, else `~/.agent-hats/tickets/<KEY>/`.
 
 ## Role boundary
 

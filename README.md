@@ -357,8 +357,12 @@ Files are write-once; a redone stage is `-v2`, `-v3`, …. `explore` ends by pri
 ticket's absolute path — paste it into a `hat adhoc` session to deliver it.
 
 It is an evidence folder, not an issue tracker: the JIRA key is the ID, and nothing stores a
-status — the stages present are the status. Set `AGENT_HATS_TICKETS_DIR` to keep the folders
-somewhere other than `~/.agent-hats/tickets`.
+status — the stages present are the status.
+
+Set `AGENT_HATS_TICKETS_DIR` to keep the folders somewhere other than `~/.agent-hats/tickets`;
+both the hats and `hatcheck` follow it. A constitution installed before the hats did so names only
+the default folder: change its `Ticket folder` line (and, in `audit.md`, the duplicate-search
+command) to match the repo copy, or reinstall it as described under [Install](#install).
 
 ### hatcheck
 
