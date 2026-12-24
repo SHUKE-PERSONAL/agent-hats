@@ -230,15 +230,27 @@ seed_json() {
 # status line at bin/hat-statusline unless the home has its own. Claude
 # keys folder trust by the git common root (the main checkout, also for a
 # worktree), else the cwd, in Windows mixed form (C:/...).
+# Claude deletes transcripts older than its home's cleanupPeriodDays, and the
+# home's projects are the default home's, so that home's period is copied in.
 claude_seed_home() {
-  local dir="$PWD" common
+  local dir="$PWD" common user_settings="$HOME/.claude/settings.json" retention="{}"
   common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && dir="$(dirname "$common")"
   command -v cygpath >/dev/null 2>&1 && dir="$(cygpath -m "$dir")"
   seed_json "$home/.claude.json" '.hasCompletedOnboarding = true
     | .projects[$d] = ({allowedTools: []} + (.projects[$d] // {}) + {hasTrustDialogAccepted: true})' --arg d "$dir"
   local statusline="$here/hat-statusline"
   command -v cygpath >/dev/null 2>&1 && statusline="$(cygpath -m "$statusline")"
-  seed_json "$home/settings.json" '. + {skipDangerousModePermissionPrompt: true,
+  if [ -e "$user_settings" ]; then
+    # -s: an empty file gives [], and more than one document is an error.
+    retention="$(jq -cs 'if . == [] then {} elif length == 1 then .[0] else error("not one document") end
+        | if has("cleanupPeriodDays")
+          then {cleanupPeriodDays: (.cleanupPeriodDays | numbers // error("not a number"))}
+          else {} end' "$user_settings" 2>/dev/null)" || {
+      retention="{}"
+      warn "cannot read cleanupPeriodDays from $user_settings (not valid JSON, or not a number?); this hat keeps its own setting"
+    }
+  fi
+  seed_json "$home/settings.json" '. + $retention + {skipDangerousModePermissionPrompt: true,
       autoCompactEnabled: true, awaySummaryEnabled: false, spinnerTipsEnabled: false,
       prefersReducedMotion: true, terminalProgressBarEnabled: false,
       showTurnDurationEnabled: false, showPRStatusFooter: false,
@@ -246,7 +258,7 @@ claude_seed_home() {
     | .env = ((.env // {}) + {CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false",
       CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"})
     | if (.statusLine == null) or ((.statusLine.command // "") | test("hat-statusline"))
-      then .statusLine = {type: "command", command: ("bash \"" + $s + "\"")} else . end' --arg s "$statusline"
+      then .statusLine = {type: "command", command: ("bash \"" + $s + "\"")} else . end' --arg s "$statusline" --argjson retention "$retention"
 }
 
 # Claude authenticates with a `claude setup-token` token, exported as

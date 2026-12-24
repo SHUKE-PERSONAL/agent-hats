@@ -274,6 +274,11 @@ and Claude's per-project auto-memory, which every Claude hat and a plain `claude
 share) and `<home>/session-state` to `~/.copilot/session-state`. Copilot's search index,
 `session-store.db`, stays per home.
 
+Claude deletes sessions older than `cleanupPeriodDays` (30 days by default), so a hat's cleanup also
+removes old sessions from the default home. Set `cleanupPeriodDays` in `~/.claude/settings.json` to
+control it: the launcher copies the value into every hat's home, from that hat's next launch. If it
+is not set there, the home keeps what it has; if it cannot be read as a number, the launch warns too.
+
 A home that already has a session folder of its own is merged in once: files the default home
 lacks are copied, and a file that only grew, as transcripts do, is taken in its longer form.
 Any other difference keeps the default home's file, whatever the dates. The old folder stays

@@ -177,6 +177,49 @@ before="$(cksum "$cfg/.claude.json" "$cfg/settings.json")"
 (cd "$plain" && "$HOME/.local/bin/hat" explore)
 check "seeded files are not rewritten" test "$(cksum "$cfg/.claude.json" "$cfg/settings.json")" = "$before"
 
+user_set="$HOME/.claude/settings.json"
+# retention <hat's settings> [user settings]: write both (no user file without $2),
+# launch, and leave the output and status in $out and $rc.
+retention() {
+  setup mkdir -p "$HOME/.claude"
+  rm -f "$user_set" "$HOME/claude.log"
+  printf '%s' "$1" > "$cfg/settings.json"
+  [ "$#" -lt 2 ] || printf '%s' "$2" > "$user_set"
+  out="$(cd "$plain" && "$HOME/.local/bin/hat" explore 2>&1)"; rc=$?
+}
+kept() { [ "$rc" -eq 0 ] && [ -f "$HOME/claude.log" ] && jqf "$cfg/settings.json" "$1"; }
+file_id() { stat -c '%i %Y' "$1"; cksum < "$1"; }
+retention '{"cleanupPeriodDays": 7}' '{"cleanupPeriodDays": 3650}'
+check "the user's cleanupPeriodDays replaces the hat's" kept '.cleanupPeriodDays == 3650'
+echo '{"cleanupPeriodDays": 400}' > "$user_set"
+# An old date, so that rewriting the same content would show as a new one.
+setup touch -d '2026-01-01' "$user_set"
+before="$(file_id "$user_set")"
+(cd "$plain" && "$HOME/.local/bin/hat" explore)
+check "a changed cleanupPeriodDays applies at the next launch" jqf "$cfg/settings.json" '.cleanupPeriodDays == 400'
+check "the user's settings.json is never written" test "$(file_id "$user_set")" = "$before"
+setup touch -d '2026-01-01' "$cfg/settings.json"
+before="$(file_id "$cfg/settings.json")"
+(cd "$plain" && "$HOME/.local/bin/hat" explore)
+check "an unchanged cleanupPeriodDays does not rewrite the hat's settings.json" test "$(file_id "$cfg/settings.json")" = "$before"
+retention '{}'
+check "without a user settings.json no cleanupPeriodDays is added" kept 'has("cleanupPeriodDays") | not'
+retention '{"cleanupPeriodDays": 7}'
+check "without a user settings.json the hat's cleanupPeriodDays is kept" kept '.cleanupPeriodDays == 7'
+for body in '' '{"theme": "dark"}'; do
+  retention '{}' "$body"
+  check "user settings '$body': no cleanupPeriodDays is added" kept 'has("cleanupPeriodDays") | not'
+  retention '{"cleanupPeriodDays": 7}' "$body"
+  check "user settings '$body': the hat's cleanupPeriodDays is kept" kept '.cleanupPeriodDays == 7'
+  check "user settings '$body': no warning" bash -c '! grep -qF "$2" <<<"$1"' _ "$out" "$user_set"
+done
+for body in 'not json' '[]' '{} {}' '{"cleanupPeriodDays": "90"}' '{"cleanupPeriodDays": null}'; do
+  retention '{"cleanupPeriodDays": 7}' "$body"
+  check "user settings '$body': the hat's cleanupPeriodDays is kept" kept '.cleanupPeriodDays == 7'
+  check "user settings '$body': a warning names the file" grep -qF "cannot read cleanupPeriodDays from $user_set" <<<"$out"
+done
+rm -f "$user_set"
+
 echo 'not json' > "$cfg/.claude.json"; rm -f "$HOME/claude.log"
 out="$(cd "$plain" && "$HOME/.local/bin/hat" explore 2>&1)"; rc=$?
 check "invalid .claude.json exits non-zero naming it" bash -c '[ "$1" -ne 0 ] && grep -qF "cannot update $2" <<<"$3"' _ "$rc" "$cfg/.claude.json" "$out"
