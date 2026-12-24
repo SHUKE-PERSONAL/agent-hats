@@ -632,6 +632,135 @@ check "example backend resolves" bash -c '[ "$1" = "ARG=--model=opus[1m] ARG=--e
 launch easy
 check "example easy backend is medium" test "$(args claude 3)" = "ARG=--model=opus[1m] ARG=--effort ARG=medium "
 
+# --- simultaneous launches ---
+mkdir -p "$tmp/lock-stub" "$tmp/lock-mv" "$tmp/lock-cp"
+for k in claude copilot; do
+  # With HOLD=<file>, the agent runs until that file is gone.
+  cat > "$tmp/lock-stub/$k" <<'STUB'
+#!/usr/bin/env bash
+: > "$HOME/started.$$"
+while [ -n "${HOLD:-}" ] && [ -e "$HOLD" ]; do sleep 0.1; done
+STUB
+done
+# mv refuses to move a lock as many times as $HOME/refuse says.
+cat > "$tmp/lock-mv/mv" <<STUB
+#!$BASH
+if [[ "\$1" == *.lock ]] && read -r n < "\$HOME/refuse" && [ "\$n" -gt 0 ]; then
+  echo \$((n - 1)) > "\$HOME/refuse"; exit 1
+fi
+exec $(printf %q "$(type -P mv)") "\$@"
+STUB
+# cp, the first write to the home, blocks while $HOME/hold exists.
+cat > "$tmp/lock-cp/cp" <<STUB
+#!$BASH
+: > "\$HOME/in-cp"
+while [ -e "\$HOME/hold" ]; do sleep 0.1; done
+exec $(printf %q "$(type -P cp)") "\$@"
+STUB
+chmod +x "$tmp"/lock-*/*
+
+# lock_checks <kind>: all cases for one kind, in a HOME of its own.
+lock_checks() {
+  local k="$1" i pid rc out hats lock cfg dead exits=0 trust=0 left=0
+  export HOME="$tmp/lock-home-$1" CLAUDE_CODE_OAUTH_TOKEN=sk-test COPILOT_GITHUB_TOKEN=github_pat_fine
+  # Far above what a slow runner needs; the timeout cases set their own.
+  export HAT_LOCK_TIMEOUT=120
+  PATH="$tmp/lock-stub:$PATH"
+  hats="$HOME/.agent-hats/homes" lock="$HOME/.agent-hats/homes/explore-$k.lock"
+  cfg="$hats/explore-$k/.claude.json"; [ "$k" = claude ] || cfg="$hats/explore-$k/config.json"
+  mkdir -p "$HOME"/d{1,2,3,4} "$HOME/.agent-hats"; echo rules > "$HOME/.agent-hats/explore.md"
+  dead="$(bash -c 'echo $$')"
+
+  one() { rm -f "$HOME"/started.*; (cd "$HOME/d1" && exec "$repo/bin/hat" explore --kind "$k") 2>&1; }
+  four() {
+    local i pids=() rc=0
+    rm -f "$HOME"/started.* "$HOME/out"
+    for i in 1 2 3 4; do
+      (cd "$HOME/d$i" && exec "$repo/bin/hat" explore --kind "$k") >> "$HOME/out" 2>&1 & pids+=("$!")
+    done
+    for i in "${pids[@]}"; do wait "$i" || rc=1; done
+    return "$rc"
+  }
+  started() { compgen -G "$HOME/started.*" >/dev/null; }
+  # The JSON parses and trusts exactly the four directories.
+  all_trusted() {
+    local i want
+    want="$(for i in 1 2 3 4; do
+      if ! command -v cygpath >/dev/null 2>&1; then echo "$HOME/d$i"
+      elif [ "$k" = claude ]; then cygpath -m "$HOME/d$i"; else cygpath -w "$HOME/d$i"; fi
+    done | sort)"
+    [ "$(jq -r 'if .projects then .projects | keys[] else .trustedFolders[] end' "$cfg" | tr -d '\r' | sort)" = "$want" ] \
+      && { [ "$k" = copilot ] || jq -e . "$hats/explore-$k/settings.json" >/dev/null; }
+  }
+  tidy() { [ -z "$(find "$hats" -name '*.tmp' -o -name '*.lock*')" ]; }
+  # await <command...>: until it succeeds, at most a minute.
+  await() { local end=$((SECONDS + 60)); until "$@"; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 0.1; done; }
+  held_by() { mkdir -p "$lock"; echo "$1" > "$lock/pid"; }
+  gave_up() { [ "$rc" -ne 0 ] && grep -qF "$lock" <<<"$out" && ! started; }
+
+  for i in 1 2 3 4 5; do
+    rm -rf "$hats"
+    four || exits=1
+    all_trusted || trust=1
+    tidy && ! grep -q merged "$HOME/out" || left=1
+  done
+  check "4 at once ($k): all exit 0" test "$exits" -eq 0
+  check "4 at once ($k): every directory trusted" test "$trust" -eq 0
+  check "4 at once ($k): no temp file, lock or merge warning" test "$left" -eq 0
+
+  rm -f "$HOME"/started.*; : > "$HOME/hold"
+  (cd "$HOME/d1" && HOLD="$HOME/hold" exec "$repo/bin/hat" explore --kind "$k") >/dev/null 2>&1 & pid=$!
+  await started
+  out="$(HAT_LOCK_TIMEOUT=5 one)"; rc=$?
+  check "a running $k agent does not block a second launch" eval '[ "$rc" -eq 0 ] && kill -0 "$pid"'
+  rm -f "$HOME/hold"; wait "$pid"
+
+  held_by "$dead"; out="$(one)"; rc=$?
+  check "a dead owner's lock is taken over ($k)" eval '[ "$rc" -eq 0 ] && started && tidy'
+  rm -rf "$hats"; held_by "$dead"
+  check "4 at once take over a dead owner's lock ($k)" eval 'four && all_trusted && tidy'
+
+  held_by "$$"; out="$(HAT_LOCK_TIMEOUT=1 one)"; rc=$?
+  check "a live owner's lock stops the launch, naming it ($k)" gave_up
+  check "a live owner's lock is left in place ($k)" test "$(cat "$lock/pid")" = "$$"
+  rm -rf "$lock"
+
+  mkdir "$lock"; out="$(HAT_LOCK_TIMEOUT=1 one)"; rc=$?
+  check "a lock naming no owner stops the launch, naming it ($k)" eval 'gave_up && [ -d "$lock" ]'
+  one > "$HOME/out" & pid=$!
+  sleep 1; rc=0; started && rc=1
+  rmdir "$lock"; wait "$pid" || rc=1
+  check "a lock naming no owner yet only delays the launch ($k)" eval '[ "$rc" -eq 0 ] && started && tidy'
+
+  echo 1000000 > "$HOME/refuse"; out="$(PATH="$tmp/lock-mv:$PATH" HAT_LOCK_TIMEOUT=1 one)"; rc=$?
+  check "a lock that cannot be released stops the launch ($k)" eval 'gave_up && [ -d "$lock" ]'
+  echo 3 > "$HOME/refuse"; out="$(PATH="$tmp/lock-mv:$PATH" one)"; rc=$?
+  check "the next launch takes it over, retrying a refused rename ($k)" eval '[ "$rc" -eq 0 ] && started && tidy && [ "$(cat "$HOME/refuse")" -eq 0 ]'
+  echo 3 > "$HOME/refuse"; out="$(PATH="$tmp/lock-mv:$PATH" one)"; rc=$?
+  check "a release retries a refused rename ($k)" eval '[ "$rc" -eq 0 ] && started && tidy && [ "$(cat "$HOME/refuse")" -eq 0 ]'
+
+  cp "$cfg" "$HOME/good.json"; echo 'not json' > "$cfg"; out="$(one)"; rc=$?
+  check "a launch that fails while seeding leaves no lock ($k)" eval '[ "$rc" -ne 0 ] && ! started && tidy'
+  cp "$HOME/good.json" "$cfg"
+
+  : > "$HOME/hold"
+  (cd "$HOME/d1" && PATH="$tmp/lock-cp:$PATH" exec "$repo/bin/hat" explore --kind "$k") >/dev/null 2>&1 & pid=$!
+  await test -e "$HOME/in-cp"
+  out="$(cat "$lock/pid" 2>/dev/null)"; kill -TERM "$pid"; rm -f "$HOME/hold"; wait "$pid"; rc=$?
+  check "a launch ended by TERM leaves no lock ($k)" eval '[ "$out" = "$pid" ] && [ "$rc" -ne 0 ] && ! started && tidy'
+
+  out="$(HAT_LOCK_TIMEOUT=soon one)"; rc=$?
+  check "an invalid HAT_LOCK_TIMEOUT is refused ($k)" eval '[ "$rc" -ne 0 ] && grep -qF HAT_LOCK_TIMEOUT <<<"$out" && ! started'
+}
+# The kinds share no files, so run them side by side.
+for k in claude copilot; do (lock_checks "$k") > "$tmp/lock-$k.out" 2>&1 & done
+wait
+for k in claude copilot; do
+  cat "$tmp/lock-$k.out"
+  fails=$((fails + $(grep -c '^FAIL' "$tmp/lock-$k.out")))
+  check "every simultaneous-launch check ran ($k)" test "$(grep -cE '^(ok|FAIL) ' "$tmp/lock-$k.out")" -eq 16
+done
+
 # --- hatcheck ---
 unset DISPLAY WAYLAND_DISPLAY HATCHECK_VIEW
 export PAGER=cat

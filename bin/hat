@@ -103,6 +103,67 @@ command -v "$kind" >/dev/null 2>&1 || die "$kind not found on PATH"
 
 home="$HOME/.agent-hats/homes/$mode-$kind"
 
+# Launches of one hat take turns writing its home. The lock is a directory
+# (mkdir is atomic everywhere; macOS and Git Bash lack flock) holding its
+# owner's PID in `pid`. It is held from the first write until just before exec,
+# never while the agent runs.
+lock="$home.lock"
+lock_timeout="${HAT_LOCK_TIMEOUT:-30}"
+
+# remove_lock <deadline, in SECONDS>: rename the lock, then delete it, so no
+# waiter can act on a half-deleted one. Windows refuses the rename while a
+# waiter reads `pid`, so retry; fails if the lock is still there at the deadline.
+remove_lock() {
+  rm -rf "$lock.$$"
+  until mv "$lock" "$lock.$$" 2>/dev/null; do
+    [ -e "$lock" ] || return 0
+    [ "$SECONDS" -lt "$1" ] || return 1
+    sleep 0.1
+  done
+  rm -rf "$lock.$$" || true
+}
+
+# The PID in the lock; empty while its owner has yet to finish writing it.
+lock_owner() {
+  local pid
+  { read -r pid < "$lock/pid"; } 2>/dev/null && printf '%s' "$pid" || true
+}
+
+# Wait for the lock, taking it over from a dead owner. Several waiters can see
+# the same dead PID, and a slow one must not remove the lock a faster one has
+# since taken: only the waiter that creates `break` may remove it, after
+# checking that it still names the dead PID.
+lock_home() {
+  local homes owner deadline
+  homes="$(dirname "$home")"
+  [[ "$lock_timeout" =~ ^[0-9]+$ ]] || die "HAT_LOCK_TIMEOUT must be a whole number of seconds, not '$lock_timeout'"
+  lock_timeout=$((10#$lock_timeout))
+  mkdir -p "$homes" && [ -w "$homes" ] || die "cannot write to $homes"
+  deadline=$((SECONDS + lock_timeout))
+  until mkdir "$lock" 2>/dev/null; do
+    owner=""
+    # Reading `pid` during a takeover would hinder its rename on Windows.
+    [ -e "$lock/break" ] || owner="$(lock_owner)"
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null && mkdir "$lock/break" 2>/dev/null; then
+      if [ "$(lock_owner)" = "$owner" ] && remove_lock "$deadline"; then continue; fi
+      rmdir "$lock/break" 2>/dev/null || true
+    fi
+    [ "$SECONDS" -lt "$deadline" ] \
+      || die "gave up after ${lock_timeout}s waiting for $lock${owner:+, held by process $owner}; if no other hat is starting, delete it"
+    sleep 0.1
+  done
+  trap unlock_home EXIT
+  printf '%s\n' "$$" > "$lock/pid"
+}
+
+# Runs before exec, and as the EXIT trap when a launch fails. The agent keeps
+# this PID, so a lock left behind would look live for as long as it runs: never
+# start it then. Once this process is gone, the next launch takes the lock over.
+unlock_home() {
+  trap - EXIT
+  remove_lock $((SECONDS + lock_timeout)) || die "cannot remove $lock; $kind not started"
+}
+
 # A backend's auth_var names the only variable its token is read from; an
 # empty one stops the launch rather than fall back to another account.
 # Otherwise Copilot's token precedence is COPILOT_GITHUB_TOKEN > GH_TOKEN >
@@ -363,6 +424,7 @@ fi
 
 case "$kind" in
   claude)
+    lock_home
     mkdir -p "$home"
     # Copy (never symlink) on every launch so source edits apply on next start.
     cp -f "$src" "$home/CLAUDE.md"
@@ -374,6 +436,7 @@ case "$kind" in
     CLAUDE_CODE_AUTO_COMPACT_WINDOW="$(compact_window)"
     export CLAUDE_CODE_AUTO_COMPACT_WINDOW
     if [ -n "$start_prompt" ]; then set -- "$start_prompt"; fi
+    unlock_home
     # --disallowedTools takes a list: the space form would swallow a following
     # prompt as a tool name, so pass its one value in the --flag=value form.
     exec claude "--model=$model" --effort "$effort" --dangerously-skip-permissions \
@@ -381,6 +444,7 @@ case "$kind" in
     ;;
   copilot)
     token="$(copilot_token)" || exit 1
+    lock_home
     mkdir -p "$home"
     cp -f "$src" "$home/copilot-instructions.md"
     copilot_trust_cwd
@@ -390,6 +454,7 @@ case "$kind" in
     export COPILOT_SETUP_TERMINAL=false
     export COPILOT_GITHUB_TOKEN="$token"
     if [ -n "$start_prompt" ]; then set -- -i "$start_prompt"; fi
+    unlock_home
     exec copilot --yolo --model "$model" --effort "$effort" "$@"
     ;;
 esac
