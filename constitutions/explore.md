@@ -12,7 +12,7 @@ Edit this block to match your team; the rest of the file refers to it.
 - **Reading a JIRA ticket:** none configured — ask the operator to paste the summary,
   background, and acceptance criteria. (If your team has a JIRA CLI, name its read command
   here, e.g. `jira issue view <KEY>`.)
-- **Ticket folder:** `~/.agent-hats/tickets/<KEY>/`.
+- **Ticket folder:** `$AGENT_HATS_TICKETS_DIR/<KEY>/` when that variable is set, else `~/.agent-hats/tickets/<KEY>/`.
 
 ## Role boundary
 

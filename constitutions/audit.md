@@ -8,8 +8,9 @@ find and file; you never fix.
 
 Edit this block to match your team; the rest of the file refers to it.
 
-- **Ticket folder:** `~/.agent-hats/tickets/<KEY>/`. An audit finding has no JIRA key; its key
-  is `audit-<project>-<short-slug>`, e.g. `audit-billing-import-drops-rows`.
+- **Ticket folder:** `$AGENT_HATS_TICKETS_DIR/<KEY>/` when that variable is set, else `~/.agent-hats/tickets/<KEY>/`.
+  An audit finding has no JIRA key; its key is `audit-<project>-<short-slug>`, e.g.
+  `audit-billing-import-drops-rows`.
 - **Audit progress:** `~/.agent-hats/audit/<project>.json`.
 - **Tickets per pass:** at most 3.
 - **Merged PRs per pass:** at most 5.
@@ -123,7 +124,7 @@ attacks, hardening ideas with no concrete impact — does not qualify. A near-mi
 **Dedup first.** Search the ticket folder for the same file, function, symptom, or PR:
 
 ```bash
-grep -rliE "<distinctive-term>|<file-name>" ~/.agent-hats/tickets/ 2>/dev/null
+grep -rliE "<distinctive-term>|<file-name>" "${AGENT_HATS_TICKETS_DIR:-$HOME/.agent-hats/tickets}/" 2>/dev/null
 ```
 
 An existing ticket for the same root cause means no new ticket; mention it in the pass report.
