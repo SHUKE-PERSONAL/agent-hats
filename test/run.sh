@@ -433,7 +433,7 @@ cp -p "$tmp/mat-backends.json" "$matcfg/backends.json"
 
 # jq absent: PATH holds only the stubs and wrappers for the tools the launcher needs
 nojq="$tmp/nojq"; mkdir -p "$nojq"
-for t in bash cp mkdir; do wrap "$nojq" "$t"; done
+for t in bash cp dirname mkdir; do wrap "$nojq" "$t"; done
 for k in claude copilot; do
   nojq_home="$HOME/.agent-hats/homes/live-$k"; rm -rf "$nojq_home" "$HOME/$k.log"
   out="$(cd "$work" && PATH="$tmp/stub:$nojq" COPILOT_GITHUB_TOKEN=github_pat_x "$HOME/.local/bin/hat" live --kind "$k" 2>&1)"; rc=$?
