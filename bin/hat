@@ -439,6 +439,14 @@ if [ "$#" -eq 0 ] && [ "$mode" = audit ]; then
   start_prompt="Run one audit pass."
 fi
 
+# copilot_prompt <arg>: true when the first agent argument is a prompt, not an
+# option or a subcommand (`mcp`, `login`: one lower-case word). In the C locale,
+# as elsewhere [a-z] can match accented letters.
+copilot_prompt() {
+  local LC_ALL=C
+  [[ "$1" != -* && ! "$1" =~ ^[a-z][a-z-]*$ ]]
+}
+
 case "$kind" in
   claude)
     lock_home
@@ -470,7 +478,12 @@ case "$kind" in
     export COPILOT_HOME="$home"
     export COPILOT_SETUP_TERMINAL=false
     export COPILOT_GITHUB_TOKEN="$token"
-    if [ -n "$start_prompt" ]; then set -- -i "$start_prompt"; fi
+    # Copilot has no positional prompt; it would read one as a subcommand.
+    if [ -n "$start_prompt" ]; then
+      set -- -i "$start_prompt"
+    elif [ $# -gt 0 ] && copilot_prompt "$1"; then
+      set -- -i "$@"
+    fi
     unlock_home
     exec copilot --yolo --model "$model" --effort "$effort" "$@"
     ;;

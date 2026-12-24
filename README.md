@@ -115,7 +115,7 @@ Each launch:
 
 Launcher options (`--kind`, `--backend`, `--model`, `--effort`, each also as `--opt=value`) are
 read only before the first other argument; that argument and everything after it are appended to
-the agent invocation verbatim. A first bare word is the backend nickname, so `hat live ccz` means
+the agent invocation unchanged, except that a [Copilot prompt](#copilot-prompt) gets `-i` before it. A first bare word is the backend nickname, so `hat live ccz` means
 `hat live --backend ccz`, unless `--backend` was already given. A later bare word starts the agent
 arguments, and so does `--`, which is dropped. To pass an initial prompt, put it after the nickname
 or after `--`:
@@ -128,6 +128,18 @@ hat live -- "fix the bug"    # default backend, initial prompt
 
 `hat audit` needs no request, so with no agent arguments it starts with the prompt
 `Run one audit pass.` (for `copilot`, via `-i`). Any argument replaces it: `hat audit -- "audit PR #7"`.
+
+### Copilot prompt
+
+Copilot CLI has no positional prompt: it reads a bare first word as a subcommand. So for `copilot`,
+`hat` puts `-i` before the first agent argument when that is a prompt: `hat live -- "fix the bug"`
+runs `copilot ... -i "fix the bug"`. An argument that starts with `-`, or is one lower-case word
+(letters `a`-`z` and `-`) such as `mcp`, is passed as given, so write a prompt of one lower-case word
+with `-i` yourself:
+
+```sh
+hat live --kind copilot -- -i refactor
+```
 
 ### Simultaneous launches
 

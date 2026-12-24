@@ -479,6 +479,28 @@ launch --backend nosuch
 check "unknown nickname exits non-zero naming it" bash -c '[ "$1" -ne 0 ] && grep -qF "unknown backend '\''nosuch'\''" <<<"$2"' _ "$rc" "$out"
 check "unknown nickname does not launch" test ! -e "$HOME/claude.log"
 
+# Copilot has no positional prompt: hat puts -i before one.
+live() { rm -f "$HOME/copilot.log"; (cd "$work" && "$HOME/.local/bin/hat" live "$@" >/dev/null 2>&1); }
+# passed <arg>...: after the 5 model and effort arguments, the last copilot got exactly these.
+passed() { [ "$(grep '^ARG=' "$HOME/copilot.log" | tail -n +6)" = "$(printf 'ARG=%s\n' "$@")" ]; }
+live --kind copilot -- "fix the bug"
+check "a copilot prompt after -- gets -i" passed -i "fix the bug"
+live cop "fix the bug"
+check "a copilot prompt after a nickname gets -i" passed -i "fix the bug"
+live --kind copilot -- /x/abc-1234-issue.md
+check "a ticket path is a copilot prompt" passed -i /x/abc-1234-issue.md
+live --kind copilot -- 修复登录 --foo "two words"
+check "a non-ASCII copilot prompt gets -i, later arguments unchanged" passed -i 修复登录 --foo "two words"
+utf8="$(locale -a 2>/dev/null | grep -im1 '^en_.*utf-\{0,1\}8$')"
+LC_ALL="${utf8:-C}" live --kind copilot -- été
+check "an accented word is a copilot prompt in ${utf8:-C}" passed -i été
+live --kind copilot -- mcp list
+check "a copilot subcommand is passed as given" passed mcp list
+live --kind copilot --resume
+check "a copilot option is passed as given" passed --resume
+live --kind copilot -p "text"
+check "copilot -p is passed as given" passed -p text
+
 launch --backend cw
 check "context_window_size with k suffix sets the compact window" grep -qx "CLAUDE_CODE_AUTO_COMPACT_WINDOW=350000" "$HOME/claude.log"
 launch --backend cwm
