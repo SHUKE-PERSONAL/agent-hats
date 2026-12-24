@@ -219,8 +219,9 @@ exported yourself is passed through.
 A fresh Claude home would stop on onboarding, the folder-trust dialog and the bypass-permissions
 warning. Before launching, the launcher sets `hasCompletedOnboarding` and trusts the project in
 `<home>/.claude.json`, and sets `skipDangerousModePermissionPrompt` in `<home>/settings.json`. The
-trusted key is the git common root (the main checkout, also when launched from a worktree), else the
-current directory.
+trusted key is the main checkout, also when launched from one of its worktrees. In a submodule or a
+worktree of a bare clone it is that work tree's top-level folder; inside a bare clone or outside git,
+the current directory.
 
 The same `settings.json` update also applies defaults suited to an unattended agent:
 

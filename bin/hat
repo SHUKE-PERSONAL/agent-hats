@@ -228,13 +228,20 @@ seed_json() {
 # agentic defaults (no away recap, tips, animations, footers, rewind or
 # prompt suggestions; auto-compact on; no background tasks), and point the
 # status line at bin/hat-statusline unless the home has its own. Claude
-# keys folder trust by the git common root (the main checkout, also for a
-# worktree), else the cwd, in Windows mixed form (C:/...).
+# keys folder trust by the main checkout, also for its worktrees. Without one
+# (the git common directory is not a .git: a submodule, a bare clone's
+# worktree) it is the work tree's top level, else the cwd. Keys are in Windows
+# mixed form (C:/...).
 # Claude deletes transcripts older than its home's cleanupPeriodDays, and the
 # home's projects are the default home's, so that home's period is copied in.
 claude_seed_home() {
   local dir="$PWD" common user_settings="$HOME/.claude/settings.json" retention="{}"
-  common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && dir="$(dirname "$common")"
+  if common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+    case "$common" in
+      */.git) dir="$(dirname "$common")" ;;
+      *) dir="$(git rev-parse --show-toplevel 2>/dev/null)" || dir="$PWD" ;;
+    esac
+  fi
   command -v cygpath >/dev/null 2>&1 && dir="$(cygpath -m "$dir")"
   seed_json "$home/.claude.json" '.hasCompletedOnboarding = true
     | .projects[$d] = ({allowedTools: []} + (.projects[$d] // {}) + {hasTrustDialogAccepted: true})' --arg d "$dir"
