@@ -266,6 +266,10 @@ mkdir -p "$ah/c2" && echo c2 > "$ah/c2/events.jsonl"
 out="$(cd "$work" && "$HOME/.local/bin/hat" adhoc --kind copilot 2>&1)"
 check "an existing copilot session-state is merged and linked" bash -c '[ -L "$1" ] && grep -qx c2 "$2/c2/events.jsonl" && [ -d "$1.pre-share" ]' _ "$ah" "$HOME/.copilot/session-state"
 check "the copilot merge is reported" grep -qF "merged $ah into $HOME/.copilot/session-state" <<<"$out"
+setup rm -rf "$HOME/.copilot/session-state"
+(cd "$work" && "$HOME/.local/bin/hat" explore --kind copilot >/dev/null 2>&1)
+mkdir -p "$cop/session-state/c3" && echo c3 > "$cop/session-state/c3/events.jsonl"
+check "a deleted default session-state is created again" grep -qsx c3 "$HOME/.copilot/session-state/c3/events.jsonl"
 check "cwd seeded into trustedFolders" bash -c 'grep -v "^[[:space:]]*//" "$1" | jq -e --arg d "$2" ".trustedFolders == [\$d]" >/dev/null' _ "$cop/config.json" "$trust_dir"
 (cd "$work" && "$HOME/.local/bin/hat" explore --kind=copilot); rc=$?
 check "--kind=copilot form works" test "$rc" -eq 0
@@ -540,6 +544,16 @@ check "an uncopyable personal skill leaves nothing behind" test ! -e "$live_home
 
 # --- shared projects ---
 shared="$HOME/.claude/projects"
+# dangling <label> <mode> <target>: launch <mode>, whose projects link leads to the
+# missing <target> (as readlink prints it): the link stays and the agent starts, warned.
+dangling() {
+  local link="$HOME/.agent-hats/homes/$2-claude/projects" out rc
+  rm -f "$HOME/claude.log"
+  out="$(cd "$work" && "$HOME/.local/bin/hat" "$2" 2>&1)"; rc=$?
+  check "$1 does not stop the launch" test "$rc" -eq 0 -a -f "$HOME/claude.log"
+  check "$1 is left alone" test -L "$link" -a "$(readlink "$link")" = "$3"
+  check "$1 is named in a warning" grep -qF "$link links to $3, which is not a folder" <<<"$out"
+}
 check "a fresh home links its projects to the default home" test -L "$ex_home/projects"
 mkdir -p "$ex_home/projects/p1" && echo s1 > "$ex_home/projects/p1/s1.jsonl"
 check "a session written in a hat lands in the default home" grep -qx s1 "$shared/p1/s1.jsonl"
@@ -575,8 +589,12 @@ echo own > "$HOME/.agent-hats/own.md"; mkdir -p "$HOME/.agent-hats/homes/own-cla
 # nativestrict: Git Bash would otherwise copy, and the check below would not run.
 MSYS=winsymlinks:nativestrict ln -s "$tmp/elsewhere" "$HOME/.agent-hats/homes/own-claude/projects" 2>/dev/null || true
 if [ -L "$HOME/.agent-hats/homes/own-claude/projects" ]; then
-  (cd "$work" && "$HOME/.local/bin/hat" own >/dev/null 2>&1)
-  check "a home's own projects link is left alone" test "$(readlink "$HOME/.agent-hats/homes/own-claude/projects")" = "$tmp/elsewhere"
+  own="$HOME/.agent-hats/homes/own-claude/projects"
+  out="$(cd "$work" && "$HOME/.local/bin/hat" own 2>&1)"
+  check "a home's own projects link is left alone" test "$(readlink "$own")" = "$tmp/elsewhere"
+  check "a working projects link gets no warning" bash -c '! grep -qF "$2" <<<"$1"' _ "$out" "$own"
+  setup rmdir "$tmp/elsewhere"
+  dangling "a projects link to a missing folder" own "$tmp/elsewhere"
 fi
 mk_home nolink p; echo kept > "$HOME/.agent-hats/homes/nolink-claude/projects/p/s.jsonl"
 out="$(cd "$work" && PATH="$tmp/noln:$PATH" COMSPEC="$tmp/noln/ln" "$HOME/.local/bin/hat" nolink 2>&1)"; rc=$?
@@ -599,7 +617,18 @@ if command -v cygpath >/dev/null && [ -n "${COMSPEC:-}" ]; then
   check "a joined projects folder reaches the default home" grep -qx j "$HOME/.agent-hats/homes/junction-claude/projects/p/j.jsonl"
   (cd "$work" && PATH="$tmp/noln:$PATH" "$HOME/.local/bin/hat" junction >/dev/null 2>&1)
   check "a joined projects folder is not merged again" test "$(ls -d "$HOME/.agent-hats/homes/junction-claude/projects.pre-share"* | wc -l)" -eq 1
+  echo gonej > "$HOME/.agent-hats/gonej.md"; mkdir -p "$HOME/.agent-hats/homes/gonej-claude" "$tmp/gone-junction"
+  gj="$HOME/.agent-hats/homes/gonej-claude/projects"
+  MSYS2_ARG_CONV_EXCL='*' setup "$COMSPEC" /c mklink /J "$(cygpath -w "$gj")" "$(cygpath -w "$tmp/gone-junction")" >/dev/null
+  target="$(readlink "$gj")"
+  check "a junction's target is readable" grep -q 'gone-junction$' <<<"$target"
+  setup rmdir "$tmp/gone-junction"
+  dangling "a projects junction to a missing folder" gonej "$target"
 fi
+setup rm -rf "$shared"
+(cd "$work" && "$HOME/.local/bin/hat" explore >/dev/null 2>&1)
+mkdir -p "$ex_home/projects/p2" && echo s2 > "$ex_home/projects/p2/s2.jsonl"
+check "a deleted default projects folder is created again" grep -qsx s2 "$shared/p2/s2.jsonl"
 
 # --- audit start prompt ---
 (cd "$work" && "$HOME/.local/bin/hat" audit >/dev/null 2>&1)
