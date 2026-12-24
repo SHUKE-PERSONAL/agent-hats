@@ -103,35 +103,36 @@ command -v "$kind" >/dev/null 2>&1 || die "$kind not found on PATH"
 
 home="$HOME/.agent-hats/homes/$mode-$kind"
 
-# Launches of one hat take turns writing its home. The lock is a directory
-# (mkdir is atomic everywhere; macOS and Git Bash lack flock) holding its
-# owner's PID in `pid`. It is held from the first write until just before exec,
-# never while the agent runs.
+# Launches of one hat take turns writing its home. The lock is a file holding
+# its owner's PID, held from the first write until just before exec, never while
+# the agent runs.
 lock="$home.lock"
 lock_timeout="${HAT_LOCK_TIMEOUT:-30}"
 
-# remove_lock <deadline, in SECONDS>: rename the lock, then delete it, so no
-# waiter can act on a half-deleted one. Windows refuses the rename while a
-# waiter reads `pid`, so retry; fails if the lock is still there at the deadline.
+# create_lock <file>: create it with our PID; fails if it exists. noclobber opens
+# with O_EXCL, so one of several callers wins. mkdir is no substitute: the one in
+# Ubuntu 26.04 (uutils) can succeed for two callers. macOS and Git Bash lack flock.
+create_lock() { (set -C; printf '%s\n' "$$" > "$1") 2>/dev/null; }
+
+# remove_lock <deadline, in SECONDS>: retry, as Windows can refuse to delete a
+# file a waiter is reading. Only rm's status counts: once it succeeds, a lock at
+# this path is another launch's.
 remove_lock() {
-  rm -rf "$lock.$$"
-  until mv "$lock" "$lock.$$" 2>/dev/null; do
-    [ -e "$lock" ] || return 0
+  until rm -f "$lock" 2>/dev/null; do
     [ "$SECONDS" -lt "$1" ] || return 1
     sleep 0.1
   done
-  rm -rf "$lock.$$" || true
 }
 
 # The PID in the lock; empty while its owner has yet to finish writing it.
 lock_owner() {
   local pid
-  { read -r pid < "$lock/pid"; } 2>/dev/null && printf '%s' "$pid" || true
+  { read -r pid < "$lock"; } 2>/dev/null && printf '%s' "$pid" || true
 }
 
 # Wait for the lock, taking it over from a dead owner. Several waiters can see
 # the same dead PID, and a slow one must not remove the lock a faster one has
-# since taken: only the waiter that creates `break` may remove it, after
+# since taken: only the waiter that creates $lock.break may remove it, after
 # checking that it still names the dead PID.
 lock_home() {
   local homes owner deadline
@@ -140,20 +141,17 @@ lock_home() {
   lock_timeout=$((10#$lock_timeout))
   mkdir -p "$homes" && [ -w "$homes" ] || die "cannot write to $homes"
   deadline=$((SECONDS + lock_timeout))
-  until mkdir "$lock" 2>/dev/null; do
-    owner=""
-    # Reading `pid` during a takeover would hinder its rename on Windows.
-    [ -e "$lock/break" ] || owner="$(lock_owner)"
-    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null && mkdir "$lock/break" 2>/dev/null; then
-      if [ "$(lock_owner)" = "$owner" ] && remove_lock "$deadline"; then continue; fi
-      rmdir "$lock/break" 2>/dev/null || true
+  until create_lock "$lock"; do
+    owner="$(lock_owner)"
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null && create_lock "$lock.break"; then
+      # A subshell, so that its trap drops $lock.break even if a signal ends us.
+      if (trap 'rm -f "$lock.break"' EXIT; [ "$(lock_owner)" = "$owner" ] && remove_lock "$deadline"); then continue; fi
     fi
     [ "$SECONDS" -lt "$deadline" ] \
-      || die "gave up after ${lock_timeout}s waiting for $lock${owner:+, held by process $owner}; if no other hat is starting, delete it"
+      || die "gave up after ${lock_timeout}s waiting for $lock${owner:+, held by process $owner}; if no other hat is starting, delete $lock*"
     sleep 0.1
   done
   trap unlock_home EXIT
-  printf '%s\n' "$$" > "$lock/pid"
 }
 
 # Runs before exec, and as the EXIT trap when a launch fails. The agent keeps

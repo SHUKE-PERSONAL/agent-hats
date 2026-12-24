@@ -133,7 +133,7 @@ You can start the same hat several times at once. While a launch prepares the co
 the lock `~/.agent-hats/homes/<mode>-<kind>.lock`, and it releases the lock just before the agent
 starts, so a running agent never blocks another launch. A lock whose process is gone is taken over.
 Otherwise a launch waits up to `HAT_LOCK_TIMEOUT` seconds (default 30), then exits non-zero naming
-the lock; if no other hat is starting, delete it.
+the lock; if no other hat is starting, delete it and any `<mode>-<kind>.lock.break` beside it.
 
 ### Model and effort
 

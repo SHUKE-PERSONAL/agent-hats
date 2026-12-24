@@ -633,7 +633,7 @@ launch easy
 check "example easy backend is medium" test "$(args claude 3)" = "ARG=--model=opus[1m] ARG=--effort ARG=medium "
 
 # --- simultaneous launches ---
-mkdir -p "$tmp/lock-stub" "$tmp/lock-mv" "$tmp/lock-cp"
+mkdir -p "$tmp/lock-stub" "$tmp/lock-rm" "$tmp/lock-cp"
 for k in claude copilot; do
   # With HOLD=<file>, the agent runs until that file is gone.
   cat > "$tmp/lock-stub/$k" <<'STUB'
@@ -642,13 +642,13 @@ for k in claude copilot; do
 while [ -n "${HOLD:-}" ] && [ -e "$HOLD" ]; do sleep 0.1; done
 STUB
 done
-# mv refuses to move a lock as many times as $HOME/refuse says.
-cat > "$tmp/lock-mv/mv" <<STUB
+# rm refuses to delete a lock as many times as $HOME/refuse says.
+cat > "$tmp/lock-rm/rm" <<STUB
 #!$BASH
-if [[ "\$1" == *.lock ]] && read -r n < "\$HOME/refuse" && [ "\$n" -gt 0 ]; then
+if [[ "\${!#}" == *.lock ]] && read -r n < "\$HOME/refuse" && [ "\$n" -gt 0 ]; then
   echo \$((n - 1)) > "\$HOME/refuse"; exit 1
 fi
-exec $(printf %q "$(type -P mv)") "\$@"
+exec $(printf %q "$(type -P rm)") "\$@"
 STUB
 # cp, the first write to the home, blocks while $HOME/hold exists.
 cat > "$tmp/lock-cp/cp" <<STUB
@@ -695,7 +695,7 @@ lock_checks() {
   tidy() { [ -z "$(find "$hats" -name '*.tmp' -o -name '*.lock*')" ]; }
   # await <command...>: until it succeeds, at most a minute.
   await() { local end=$((SECONDS + 60)); until "$@"; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 0.1; done; }
-  held_by() { mkdir -p "$lock"; echo "$1" > "$lock/pid"; }
+  held_by() { mkdir -p "$hats"; echo "$1" > "$lock"; }
   gave_up() { [ "$rc" -ne 0 ] && grep -qF "$lock" <<<"$out" && ! started; }
 
   for i in 1 2 3 4 5; do
@@ -722,22 +722,22 @@ lock_checks() {
 
   held_by "$$"; out="$(HAT_LOCK_TIMEOUT=1 one)"; rc=$?
   check "a live owner's lock stops the launch, naming it ($k)" gave_up
-  check "a live owner's lock is left in place ($k)" test "$(cat "$lock/pid")" = "$$"
-  rm -rf "$lock"
+  check "a live owner's lock is left in place ($k)" test "$(cat "$lock")" = "$$"
+  rm -f "$lock"
 
-  mkdir "$lock"; out="$(HAT_LOCK_TIMEOUT=1 one)"; rc=$?
-  check "a lock naming no owner stops the launch, naming it ($k)" eval 'gave_up && [ -d "$lock" ]'
+  : > "$lock"; out="$(HAT_LOCK_TIMEOUT=1 one)"; rc=$?
+  check "a lock naming no owner stops the launch, naming it ($k)" eval 'gave_up && [ -e "$lock" ]'
   one > "$HOME/out" & pid=$!
   sleep 1; rc=0; started && rc=1
-  rmdir "$lock"; wait "$pid" || rc=1
+  rm -f "$lock"; wait "$pid" || rc=1
   check "a lock naming no owner yet only delays the launch ($k)" eval '[ "$rc" -eq 0 ] && started && tidy'
 
-  echo 1000000 > "$HOME/refuse"; out="$(PATH="$tmp/lock-mv:$PATH" HAT_LOCK_TIMEOUT=1 one)"; rc=$?
-  check "a lock that cannot be released stops the launch ($k)" eval 'gave_up && [ -d "$lock" ]'
-  echo 3 > "$HOME/refuse"; out="$(PATH="$tmp/lock-mv:$PATH" one)"; rc=$?
-  check "the next launch takes it over, retrying a refused rename ($k)" eval '[ "$rc" -eq 0 ] && started && tidy && [ "$(cat "$HOME/refuse")" -eq 0 ]'
-  echo 3 > "$HOME/refuse"; out="$(PATH="$tmp/lock-mv:$PATH" one)"; rc=$?
-  check "a release retries a refused rename ($k)" eval '[ "$rc" -eq 0 ] && started && tidy && [ "$(cat "$HOME/refuse")" -eq 0 ]'
+  echo 1000000 > "$HOME/refuse"; out="$(PATH="$tmp/lock-rm:$PATH" HAT_LOCK_TIMEOUT=1 one)"; rc=$?
+  check "a lock that cannot be released stops the launch ($k)" eval 'gave_up && [ -e "$lock" ]'
+  echo 3 > "$HOME/refuse"; out="$(PATH="$tmp/lock-rm:$PATH" one)"; rc=$?
+  check "the next launch takes it over, retrying a refused delete ($k)" eval '[ "$rc" -eq 0 ] && started && tidy && [ "$(cat "$HOME/refuse")" -eq 0 ]'
+  echo 3 > "$HOME/refuse"; out="$(PATH="$tmp/lock-rm:$PATH" one)"; rc=$?
+  check "a release retries a refused delete ($k)" eval '[ "$rc" -eq 0 ] && started && tidy && [ "$(cat "$HOME/refuse")" -eq 0 ]'
 
   cp "$cfg" "$HOME/good.json"; echo 'not json' > "$cfg"; out="$(one)"; rc=$?
   check "a launch that fails while seeding leaves no lock ($k)" eval '[ "$rc" -ne 0 ] && ! started && tidy'
@@ -746,7 +746,7 @@ lock_checks() {
   : > "$HOME/hold"
   (cd "$HOME/d1" && PATH="$tmp/lock-cp:$PATH" exec "$repo/bin/hat" explore --kind "$k") >/dev/null 2>&1 & pid=$!
   await test -e "$HOME/in-cp"
-  out="$(cat "$lock/pid" 2>/dev/null)"; kill -TERM "$pid"; rm -f "$HOME/hold"; wait "$pid"; rc=$?
+  out="$(cat "$lock" 2>/dev/null)"; kill -TERM "$pid"; rm -f "$HOME/hold"; wait "$pid"; rc=$?
   check "a launch ended by TERM leaves no lock ($k)" eval '[ "$out" = "$pid" ] && [ "$rc" -ne 0 ] && ! started && tidy'
 
   out="$(HAT_LOCK_TIMEOUT=soon one)"; rc=$?
